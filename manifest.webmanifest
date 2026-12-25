@@ -1,0 +1,17 @@
+{
+  "name": "Fishing Weather - 釣行前の海況チェック",
+  "short_name": "Fishing Weather",
+  "lang": "ja",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b1c24",
+  "theme_color": "#102a35",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

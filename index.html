@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#102a35">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<title>Fishing Weather | 釣行前の海況チェック</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1c24;--panel:#122b36;--panel2:#183744;--line:#294653;--text:#edf6f7;--muted:#a6bbc2;--accent:#6bd6bd;--warn:#f4c66a;--danger:#ff8e83}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#102a35,#09171e 55%);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Noto Sans JP",sans-serif}
+main{max-width:760px;margin:auto;padding:22px 16px 42px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px}.brand{font-size:12px;letter-spacing:.16em;color:var(--accent);font-weight:800}.updated{font-size:11px;color:var(--muted);text-align:right}
+h1{font-size:26px;line-height:1.2;margin:8px 0 4px}.sub{color:var(--muted);font-size:13px;margin:0 0 20px}
+select,button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px}
+select{width:100%;font-weight:700}.actions{display:flex;gap:8px;margin-top:9px}.actions button{flex:1;cursor:pointer}.primary{background:#1d6b63;border-color:#2a9585}
+.card{background:rgba(18,43,54,.94);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:14px}
+.verdict{display:flex;justify-content:space-between;align-items:center;gap:10px}.verdict h2{font-size:19px;margin:0}.pill{font-size:12px;font-weight:800;padding:6px 10px;border-radius:99px;background:#264c45;color:#9cf0d7}.pill.warn{background:#584723;color:#ffe09b}.pill.bad{background:#592e32;color:#ffb4ab}
+.note{font-size:12px;color:var(--muted);margin:10px 0 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.metric{background:#0d222b;border:1px solid #23404c;border-radius:14px;padding:13px}.metric .label{font-size:12px;color:var(--muted)}.metric .value{font-size:27px;font-weight:800;letter-spacing:-.04em;margin-top:3px}.unit{font-size:12px;color:var(--muted);font-weight:500}.detail{font-size:12px;color:var(--muted)}
+h3{font-size:15px;margin:0 0 12px}.chartwrap{height:150px;position:relative}canvas{width:100%;height:150px;display:block}
+.hours{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}.hour{background:#0d222b;border-radius:10px;padding:8px 4px;text-align:center;font-size:11px}.hour strong{display:block;font-size:13px;margin:4px 0}.hour span{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:right;padding:9px 5px;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-weight:600}
+.warning{border-left:3px solid var(--warn);padding-left:10px;color:#e7d7b2;font-size:12px}
+.error{color:#ffb4ab;font-size:13px}.footer{font-size:11px;color:var(--muted);margin-top:18px;line-height:1.7}.links a{color:var(--accent)}
+@media(min-width:600px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style>
+</head>
+<body><main>
+<div class="top"><div class="brand">FISHING WEATHER</div><div class="updated" id="updated">データ取得前</div></div>
+<h1>釣行前の海況チェック</h1><p class="sub">風・波・雨をまとめて確認。安全を優先した予報ビュー。</p>
+<select id="spot" aria-label="釣り場を選択">
+<option value="okuhama">奥浜名湖（舘山寺周辺・代表点）</option>
+<option value="benten">弁天島（海浜公園周辺）</option>
+<option value="tahara">田原港（白浜・片西周辺）</option>
+</select>
+<div class="actions"><button class="primary" id="refresh">最新データを取得</button><button id="now">現在時刻へ</button></div>
+<div id="error" class="error" role="status"></div>
+<section class="card">
+<div class="verdict"><h2>現在〜今後のコンディション</h2><span class="pill" id="status">取得中</span></div>
+<p id="summary" class="note">予報データを読み込んでいます。</p>
+<div class="grid">
+<div class="metric"><div class="label">風速</div><div class="value" id="wind">-- <span class="unit">m/s</span></div><div class="detail" id="winddir">風向 --</div></div>
+<div class="metric"><div class="label">最大瞬間風速</div><div class="value" id="gust">-- <span class="unit">m/s</span></div><div class="detail">予報値</div></div>
+<div class="metric"><div class="label">波高</div><div class="value" id="wave">-- <span class="unit">m</span></div><div class="detail" id="period">周期 --</div></div>
+<div class="metric"><div class="label">降水量</div><div class="value" id="rain">-- <span class="unit">mm/h</span></div><div class="detail" id="pressure">気圧 -- hPa</div></div>
+</div>
+</section>
+<section class="card"><h3>今後24時間の風速・最大瞬間風速</h3><div class="chartwrap"><canvas id="chart" width="700" height="300"></canvas></div><p class="note">単位：m/s。予報モデルによる推定値。</p></section>
+<section class="card"><h3>時間帯別の予報</h3><div class="hours" id="hours"></div></section>
+<section class="card"><h3>海況・潮位モデル</h3><div class="grid">
+<div class="metric"><div class="label">波向</div><div class="value" id="wavedir">--</div></div>
+<div class="metric"><div class="label">モデル潮位</div><div class="value" id="sea">-- <span class="unit">m</span></div></div>
+</div><p class="warning" style="margin-top:12px">波浪・潮位は広域モデルの推定値です。浜名湖などの内湾・沿岸では誤差が大きくなる場合があります。潮位モデルから満潮・干潮時刻を確定しないでください。</p></section>
+<section class="card"><h3>安全確認の注意</h3><p class="warning">この画面の判定は簡易的な目安で、安全を保証しません。現地の風・波・足場を優先し、気象庁の警報・注意報や海上保安庁の情報も必ず確認してください。予報が欠損している場合は「判断保留」とします。</p></section>
+<div class="footer links">気象データ：<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（非商用利用条件・帰属表示に従って利用）<br>
+気象庁：<a href="https://www.jma.go.jp/bosai/warning/" target="_blank" rel="noopener">警報・注意報</a> ／ 潮汐：<a href="https://www1.kaiho.mlit.go.jp/KANKYO/TIDE/" target="_blank" rel="noopener">海上保安庁 潮汐情報</a><br>
+地点座標は代表点です。特に「奥浜名湖」は舘山寺周辺を仮設定しています。実際の釣り座に合わせて調整が必要です。</div>
+</main>
+<script>
+const spots={
+ okuhama:{name:"奥浜名湖（舘山寺周辺）",lat:34.76822,lon:137.61319},
+ benten:{name:"弁天島（海浜公園周辺）",lat:34.68906,lon:137.60278},
+ tahara:{name:"田原港",lat:34.704471,lon:137.24443}
+};
+const $=id=>document.getElementById(id);
+let weather=null,marine=null;
+function dir(deg){if(deg==null)return"--";return ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"][Math.round(deg/22.5)%16]+"の風"}
+function val(x,n=1){return x==null?"--":Number(x).toFixed(n)}
+function setText(id,s){$(id).textContent=s}
+function judge(w,m){
+ if(!w||!m)return ["判断保留","必要な予報データが揃っていません。","warn"];
+ const h=w.hourly, mh=m.hourly, now=new Date();
+ const idx=h.time.findIndex(t=>new Date(t)>=now);
+ if(idx<0)return ["判断保留","現在時刻に対応する予報がありません。","warn"];
+ const end=Math.min(idx+6,h.time.length-1);
+ const winds=h.wind_speed_10m.slice(idx,end+1),gusts=h.wind_gusts_10m.slice(idx,end+1);
+ const waves=mh.wave_height.slice(idx,Math.min(end+1,mh.wave_height.length));
+ if(winds.some(v=>v==null)||gusts.some(v=>v==null))return ["判断保留","風の予報に欠損があります。","warn"];
+ const maxW=Math.max(...winds),maxG=Math.max(...gusts),maxWave=waves.length?Math.max(...waves.filter(v=>v!=null)) : null;
+ // Conservative display thresholds are provisional heuristics, not official safety limits.
+ if(maxW>=10||maxG>=15||(maxWave!=null&&maxWave>=1.0))return ["見合わせを推奨","今後6時間に強風・突風または高波の予報があります。","bad"];
+ if(maxW>=7||maxG>=11||(maxWave!=null&&maxWave>=0.7))return ["注意","今後6時間に風・突風または波が強まる予報です。","warn"];
+ return ["比較的穏やか","今後6時間の予報上は強い風・波の条件に達していません。現地確認は必要です。","ok"];
+}
+function drawChart(){
+ const c=$("chart"),ctx=c.getContext("2d"),W=c.width,H=c.height;ctx.clearRect(0,0,W,H);
+ if(!weather)return;const h=weather.hourly,now=new Date(),start=Math.max(0,h.time.findIndex(t=>new Date(t)>=now));const n=Math.min(24,h.time.length-start);
+ const a=h.wind_speed_10m.slice(start,start+n).map(x=>x==null?0:x),b=h.wind_gusts_10m.slice(start,start+n).map(x=>x==null?0:x);
+ const max=Math.max(5,...a,...b)*1.2,left=38,right=12,top=14,bottom=30,pw=W-left-right,ph=H-top-bottom;
+ ctx.font="18px system-ui";ctx.strokeStyle="#294653";ctx.fillStyle="#a6bbc2";ctx.lineWidth=1;
+ for(let i=0;i<=4;i++){let y=top+ph*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(W-right,y);ctx.stroke();ctx.fillText((max*(1-i/4)).toFixed(0),3,y+6)}
+ function line(arr,color){ctx.beginPath();arr.forEach((v,i)=>{let x=left+(n<=1?0:i*pw/(n-1)),y=top+ph-(v/max)*ph;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=color;ctx.lineWidth=4;ctx.stroke()}
+ line(a,"#6bd6bd");line(b,"#f4c66a");
+ ctx.fillStyle="#a6bbc2";ctx.font="17px system-ui";[0,Math.floor(n/2),n-1].forEach(i=>{if(i>=0){let d=new Date(h.time[start+i]);ctx.fillText(d.getHours()+"時",left+(n<=1?0:i*pw/(n-1))-12,H-5)}});
+ ctx.fillStyle="#6bd6bd";ctx.fillRect(W-210,8,14,5);ctx.fillStyle="#edf6f7";ctx.fillText("平均風速",W-190,17);ctx.fillStyle="#f4c66a";ctx.fillRect(W-95,8,14,5);ctx.fillStyle="#edf6f7";ctx.fillText("瞬間",W-76,17);
+}
+async function load(){
+ $("error").textContent="";$("status").textContent="取得中";$("status").className="pill";setText("summary","予報データを取得しています…");
+ const s=spots[$("spot").value];
+ const base=`latitude=${s.lat}&longitude=${s.lon}&timezone=Asia%2FTokyo&forecast_days=3`;
+ const wurl=`https://api.open-meteo.com/v1/forecast?${base}&wind_speed_unit=ms&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,pressure_msl`;
+ const murl=`https://marine-api.open-meteo.com/v1/marine?${base}&hourly=wave_height,wave_direction,wave_period,sea_level_height_msl`;
+ try{
+  const [wr,mr]=await Promise.all([fetch(wurl),fetch(murl)]);
+  if(!wr.ok)throw new Error("気象APIエラー："+wr.status);
+  weather=await wr.json();marine=mr.ok?await mr.json():null;
+  const h=weather.hourly, mh=marine?.hourly, now=new Date(),i=Math.max(0,h.time.findIndex(t=>new Date(t)>=now));
+  if(!h.time.length||i>=h.time.length)throw new Error("予報時刻を取得できませんでした。");
+  setText("wind",val(h.wind_speed_10m[i])+" m/s");setText("winddir",dir(h.wind_direction_10m[i]));
+  setText("gust",val(h.wind_gusts_10m[i])+" m/s");setText("rain",val(h.precipitation[i])+" mm/h");
+  setText("pressure", "気圧 "+val(h.pressure_msl[i],0)+" hPa");
+  setText("wave",mh?val(mh.wave_height[i])+" m":"取得不可");
+  setText("period",mh?"周期 "+val(mh.wave_period[i],0)+" 秒":"海洋データを取得できません");
+  setText("wavedir",mh?dir(mh.wave_direction[i]).replace("の風",""):"--");
+  setText("sea",mh?val(mh.sea_level_height_msl[i])+" m":"--");
+  const [label,summary,kind]=judge(weather,marine);
+  setText("status",label);$("status").className="pill"+(kind==="warn"?" warn":kind==="bad"?" bad":"");
+  setText("summary",summary+"（地点："+s.name+"）");
+  const hours=$("hours");hours.innerHTML="";
+  for(let k=0;k<6;k++){let j=i+k*2;if(j>=h.time.length)break;let d=new Date(h.time[j]);let div=document.createElement("div");div.className="hour";div.innerHTML=`${d.getHours()}時<strong>${val(h.wind_speed_10m[j],1)}</strong><span>m/s</span><div>瞬間 ${val(h.wind_gusts_10m[j],1)}</div>`;hours.appendChild(div)}
+  drawChart();setText("updated","更新 "+new Date().toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"}));
+ }catch(e){$("error").textContent=e.message+"。通信環境を確認して再試行してください。";setText("status","判断保留");$("status").className="pill warn";setText("summary","データが取得できないため、釣行可否を判断できません。")}
+}
+$("refresh").addEventListener("click",load);$("spot").addEventListener("change",load);
+$("now").addEventListener("click",()=>{if(weather)drawChart();});
+load();
+if("serviceWorker" in navigator && location.protocol.startsWith("http")){navigator.serviceWorker.register("./sw.js").catch(()=>{});}
+</script></body></html>
