@@ -137,47 +137,65 @@ function distanceKm(a,b){const r=Math.PI/180, dLat=(b.lat-a.lat)*r,dLon=(b.lon-a
 async function loadAmedas(){
  setText("amedasStation","取得中");setText("amedasWind","-- m/s");setText("amedasDir","風向 --");setText("amedasTime","観測時刻 --");
  try{
-  const [lt,table]=await Promise.all([fetch("https://www.jma.go.jp/bosai/amedas/data/latest_time.txt",{cache:"no-store"}),fetch("https://www.jma.go.jp/bosai/amedas/const/amedastable.json",{cache:"no-store"})]);
-  if(!lt.ok||!table.ok)throw new Error("観測所情報を取得できません");
-  const stamp=(await lt.text()).trim(), stations=await table.json(), spot=spots[$("spot").value];
-  const candidates=Object.entries(stations).filter(([id,v])=>v.lat&&v.lon&&v.elem&&v.elem.wind&&v.elem.windDirection).map(([id,v])=>({id,name:v.kjName||v.enName||id,lat:v.lat[0]+v.lat[1]/60,lon:v.lon[0]+v.lon[1]/60,distance:distanceKm(spot,{lat:v.lat[0]+v.lat[1]/60,lon:v.lon[0]+v.lon[1]/60})})).sort((a,b)=>a.distance-b.distance).slice(0,5);
-  if(!candidates.length)throw new Error("近隣の風観測所が見つかりません");
-  const mapRes=await fetch(`https://www.jma.go.jp/bosai/amedas/data/map/${stamp.replace(/[-:T]/g,"").replace(/\.\d+Z?$/,"")}.json`,{cache:"no-store"});
-  if(!mapRes.ok)throw new Error("最新の観測値を取得できません");
+  const [lt,table]=await Promise.all([
+   fetch("https://www.jma.go.jp/bosai/amedas/data/latest_time.txt",{cache:"no-store"}),
+   fetch("https://www.jma.go.jp/bosai/amedas/const/amedastable.json",{cache:"no-store"})
+  ]);
+  if(!lt.ok||!table.ok)throw new Error("観測所情報を取得できません（HTTP）");
+  const stamp=(await lt.text()).trim();
+  const dt=new Date(stamp);if(Number.isNaN(dt.getTime()))throw new Error("最新観測時刻を読み取れません");
+  // AMeDASのmapファイル名はJSTの年月日時分秒。UTC変換せず、元のJST表記から数字だけを抽出する。
+  const stampDigits=stamp.replace(/[^0-9]/g,"").slice(0,14);
+  if(stampDigits.length!==14)throw new Error("観測時刻の形式が不正です");
+  const stations=await table.json(),spot=spots[$("spot").value];
+  const candidates=Object.entries(stations).filter(([id,v])=>{
+   const e=String(v.elems||"");
+   return Array.isArray(v.lat)&&Array.isArray(v.lon)&&e.length>=4&&e[2]==="1"&&e[3]==="1";
+  }).map(([id,v])=>({
+   id,name:v.kjName||v.enName||id,
+   lat:Number(v.lat[0])+Number(v.lat[1])/60,
+   lon:Number(v.lon[0])+Number(v.lon[1])/60
+  })).filter(v=>Number.isFinite(v.lat)&&Number.isFinite(v.lon)).map(v=>({...v,distance:distanceKm(spot,v)})).sort((a,b)=>a.distance-b.distance).slice(0,8);
+  if(!candidates.length)throw new Error("風を観測する近隣地点が見つかりません");
+  const mapRes=await fetch(`https://www.jma.go.jp/bosai/amedas/data/map/${stampDigits}.json`,{cache:"no-store"});
+  if(!mapRes.ok)throw new Error("最新の観測値を取得できません（HTTP "+mapRes.status+")");
   const data=await mapRes.json();let found=null;
-  for(const c of candidates){const d=data[c.id];if(d&&d.wind&&d.wind[0]!=null&&d.windDirection&&d.windDirection[0]!=null){found={...c,wind:d.wind[0],direction:d.windDirection[0],time:stamp};break}}
-  if(!found)throw new Error("近隣観測所の風データがありません");
-  setText("amedasStation",found.name);setText("amedasWind",val(found.wind,1)+" m/s");setText("amedasDir",dir(found.direction));
-  const dt=new Date(stamp);setText("amedasTime",`観測 ${dt.toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}・約${found.distance.toFixed(1)}km`);
+  for(const c of candidates){
+   const d=data[c.id];
+   if(d&&Array.isArray(d.wind)&&d.wind[0]!=null&&Array.isArray(d.windDirection)&&d.windDirection[0]!=null){
+    found={...c,wind:d.wind[0],direction:d.windDirection[0]};break;
+   }
+  }
+  if(!found)throw new Error("近隣観測所に有効な風データがありません");
+  setText("amedasStation",found.name);setText("amedasWind",val(found.wind,1)+" m/s");
+  const dirs=["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"];
+  const wd=Number(found.direction);setText("amedasDir",Number.isFinite(wd)&&wd>=1&&wd<=16?dirs[Math.round(wd)-1]+"の風":"風向 不明");
+  setText("amedasTime",`観測 ${dt.toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Asia/Tokyo"})}・約${found.distance.toFixed(1)}km`);
   setText("amedasNote","気象庁アメダスの観測前10分間の平均風速。観測所と釣り場の地形・海岸条件は異なります。予報・安全判定とは別表示です。");
- }catch(e){setText("amedasStation","観測データなし");setText("amedasWind","-- m/s");setText("amedasDir","風向 --");setText("amedasTime","取得できませんでした");setText("amedasNote","気象庁データへの接続または観測値の取得に失敗しました。予報の表示・判定には影響しません。");}
+ }catch(e){setText("amedasStation","観測データなし");setText("amedasWind","-- m/s");setText("amedasDir","風向 --");setText("amedasTime","取得できませんでした");setText("amedasNote","気象庁アメダスの取得に失敗しました（"+e.message+"）。予報の表示・判定には影響しません。");}
 }
 // 気象庁潮位表の毎時推算潮位を取得
 const tideStations={okuhama:{id:"MI",name:"舞阪"},benten:{id:"MI",name:"舞阪"},tahara:{id:"I4",name:"赤羽根"}};
 function dateParts(s){const [y,m,d]=s.split("-").map(Number);return {y,m,d}}
 function setTideDateLimits(){const d=new Date();const fmt=x=>{const z=new Date(x.getTime()-x.getTimezoneOffset()*60000);return z.toISOString().slice(0,10)};const max=new Date(d);max.setDate(max.getDate()+34);$("tideDate").min=fmt(d);$("tideDate").max=fmt(max);$("tideDate").value=fmt(d)}
-function drawTide(points){const c=$("tideChart"),ctx=c.getContext("2d"),W=c.width,H=c.height;ctx.clearRect(0,0,W,H);if(!points.length)return;const vals=points.map(x=>x.v),lo=Math.min(...vals)-10,hi=Math.max(...vals)+10,left=42,right=14,top=18,bottom=34,pw=W-left-right,ph=H-top-bottom;ctx.font="17px system-ui";ctx.strokeStyle="#294653";ctx.fillStyle="#a6bbc2";for(let k=0;k<5;k++){const y=top+ph*k/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(W-right,y);ctx.stroke();ctx.fillText(Math.round(hi-(hi-lo)*k/4)+"",3,y+5)}ctx.beginPath();points.forEach((p,i)=>{const x=left+i*pw/(points.length-1),y=top+ph-(p.v-lo)/(hi-lo)*ph;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle="#6bd6bd";ctx.lineWidth=4;ctx.stroke();const now=new Date(),start=new Date(points[0].t),end=new Date(points.at(-1).t);if(now>=start&&now<=end){const x=left+(now-start)/(end-start)*pw;ctx.setLineDash([7,6]);ctx.strokeStyle="#f4c66a";ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,H-bottom);ctx.stroke();ctx.setLineDash([])}ctx.fillStyle="#a6bbc2";ctx.fillText("0時",left-5,H-5);ctx.fillText("6時",left+pw*.25-10,H-5);ctx.fillText("12時",left+pw*.5-15,H-5);ctx.fillText("18時",left+pw*.75-15,H-5);ctx.fillText("24時",W-right-38,H-5)}
+function drawTide(points){const c=$("tideChart"),ctx=c.getContext("2d"),W=c.width,H=c.height;ctx.clearRect(0,0,W,H);if(!points.length){ctx.fillStyle="#a6bbc2";ctx.font="18px system-ui";ctx.fillText("潮位データを取得するとグラフが表示されます",24,90);return;}const vals=points.map(x=>x.v),lo=Math.min(...vals)-10,hi=Math.max(...vals)+10,left=42,right=14,top=18,bottom=34,pw=W-left-right,ph=H-top-bottom;ctx.font="17px system-ui";ctx.strokeStyle="#294653";ctx.fillStyle="#a6bbc2";for(let k=0;k<5;k++){const y=top+ph*k/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(W-right,y);ctx.stroke();ctx.fillText(Math.round(hi-(hi-lo)*k/4)+"",3,y+5)}ctx.beginPath();points.forEach((p,i)=>{const x=left+i*pw/(points.length-1),y=top+ph-(p.v-lo)/(hi-lo)*ph;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle="#6bd6bd";ctx.lineWidth=4;ctx.stroke();const now=new Date(),start=new Date(points[0].t),end=new Date(points.at(-1).t);if(now>=start&&now<=end){const x=left+(now-start)/(end-start)*pw;ctx.setLineDash([7,6]);ctx.strokeStyle="#f4c66a";ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,H-bottom);ctx.stroke();ctx.setLineDash([])}ctx.fillStyle="#a6bbc2";ctx.fillText("0時",left-5,H-5);ctx.fillText("6時",left+pw*.25-10,H-5);ctx.fillText("12時",left+pw*.5-15,H-5);ctx.fillText("18時",left+pw*.75-15,H-5);ctx.fillText("24時",W-right-38,H-5)}
 function moonPhase(date){const epoch=Date.UTC(2000,0,6,18,14),syn=29.530588853,age=((date.getTime()-epoch)/86400000%syn+syn)%syn;const illum=(1-Math.cos(2*Math.PI*age/syn))/2;let phase=age<1.85||age>27.68?"新月":age<5.54?"三日月":age<9.22?"上弦":age<12.91?"十三夜":age<16.60?"満月":age<20.29?"寝待月":age<23.98?"下弦":"有明月";let tide=illum>.85?"大潮":illum>.55?"中潮":illum>.25?"小潮":"長潮・若潮";return `${tide}（月齢 ${age.toFixed(1)}・${phase}）`}
 async function loadTide(){
- const spotKey=$("spot").value,station=tideStations[spotKey],date=$("tideDate").value;if(!date)return;const {y,m,d}=dateParts(date);setText("tideStation",`基準地点：${station.name}`);setText("tideStatus","気象庁の潮位予測を取得しています…");setText("highTides","取得中");setText("lowTides","取得中");
+ const spotKey=$("spot").value,station=tideStations[spotKey],date=$("tideDate").value;if(!date)return;
+ const {y,m,d}=dateParts(date);setText("tideStation",`基準地点：${station.name}`);setText("tideStatus","気象庁の潮位予測データを取得しています…");setText("highTides","取得中");setText("lowTides","取得中");
  try{
-  const qs=new URLSearchParams({LV:"DL",S_HILO:"on",S_HOUR:"on",ys:String(y),ye:String(y),ms:String(m),me:String(m),ds:String(d),de:String(d),stn:station.id});
-  const url=`https://www.data.jma.go.jp/kaiyou/db/tide/suisan/suisan.php?${qs}`;const res=await fetch(url,{cache:"no-store"});if(!res.ok)throw new Error("潮位表を取得できません");const html=await res.text();const doc=new DOMParser().parseFromString(html,"text/html");
-  const rows=[...doc.querySelectorAll("tr")];let row=rows.find(r=>{const t=r.innerText.replace(/\s+/g," ");return t.includes(`${y}/${String(m).padStart(2,"0")}/${String(d).padStart(2,"0")}`)});
-  if(!row){row=rows.find(r=>{const t=r.innerText;return t.includes(String(d))&&r.querySelectorAll("td").length>=24})}
-  if(!row)throw new Error("潮位データの形式を読み取れません");
-  const cells=[...row.querySelectorAll("td")].map(td=>td.textContent.trim());let nums=cells.map(x=>/^[-+]?\d+(?:\.\d+)?$/.test(x)?Number(x):null).filter(x=>x!==null);if(nums.length<24)throw new Error("毎時潮位データが不足しています");
-  // 日付を含む行では日付・日番号を除いた24時間分を採用
-  const hourly=(nums.length>=25?nums.slice(1,25):nums.slice(0,24)),base=new Date(y,m-1,d);const points=hourly.map((v,h)=>({v,t:new Date(y,m-1,d,h)}));drawTide(points);
-  const extrema=rows.filter(r=>r!==row).map(r=>[...r.querySelectorAll("td")].map(td=>td.textContent.trim()));let highs=[],lows=[];
-  for(const cells2 of extrema){const txt=cells2.join(" ");if(!txt.includes(String(d)))continue;for(let i=0;i<cells2.length-1;i++){if(/^\d{1,2}:\d{2}$/.test(cells2[i])&&/^[-+]?\d+(?:\.\d+)?$/.test(cells2[i+1])){const time=cells2[i],v=Number(cells2[i+1]);if(highs.length<4)highs.push(`${time}（${v}cm）`);else lows.push(`${time}（${v}cm）`)}}}
-  // 潮位の局所極値から満干潮時刻を補完（毎時値に基づく概算）
-  if(!highs.length||!lows.length){highs=[];lows=[];for(let i=1;i<23;i++){if(hourly[i]>=hourly[i-1]&&hourly[i]>=hourly[i+1])highs.push(`${String(i).padStart(2,"0")}:00（${hourly[i]}cm・毎時値）`);if(hourly[i]<=hourly[i-1]&&hourly[i]<=hourly[i+1])lows.push(`${String(i).padStart(2,"0")}:00（${hourly[i]}cm・毎時値）`)}}
-  setText("highTides",highs.length?highs.slice(0,2).join(" / "):"該当なし");setText("lowTides",lows.length?lows.slice(0,2).join(" / "):"該当なし");setText("tidePhase","潮回り目安："+moonPhase(new Date(y,m-1,d,12)));setText("tideStatus","気象庁の推算潮位（毎時値・cm）。グラフの縦線は現在時刻です。満干潮時刻は潮位表の記載が取得できない場合、毎時値からの概算になります。");
- }catch(e){setText("highTides","取得できません");setText("lowTides","取得できません");setText("tidePhase","潮回り：--");setText("tideStatus","気象庁の潮位表をアプリ内で取得できませんでした。外部ページで確認してください。");$("tideStatus").innerHTML='潮位表を直接確認：<a href="https://www.data.jma.go.jp/kaiyou/db/tide/suisan/suisan.php?stn='+station.id+'" target="_blank" rel="noopener" style="color:var(--accent)">気象庁 '+station.name+' 潮位表</a>'}
-}
-$("refresh").addEventListener("click",()=>{load();loadAmedas();});$("spot").addEventListener("change",()=>{load();loadAmedas();loadTide();});
-$("now").addEventListener("click",()=>{if(weather)drawChart();});$("tideRefresh").addEventListener("click",loadTide);$("tideDate").addEventListener("change",loadTide);
-setTideDateLimits();load();loadAmedas();loadTide();
-if("serviceWorker" in navigator && location.protocol.startsWith("http")){navigator.serviceWorker.register("./sw.js").catch(()=>{});}
-</script></body></html>
+  // 気象庁の公式テキストデータは固定長形式。毎時値は先頭72桁（3桁×24時）、日付と地点記号が続く。
+  const url=`https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/txt/${y}/${station.id}.txt`;
+  const res=await fetch(url,{cache:"no-store"});if(!res.ok)throw new Error("潮位テキストを取得できません（HTTP "+res.status+")");
+  const raw=await res.text();
+  const target=`${String(y).slice(-2)}${String(m).padStart(2,"0")}${String(d).padStart(2,"0")}`;
+  const line=raw.split(/\r?\n/).find(line=>line.length>=80&&line.slice(72,78)===target&&line.slice(78,80)===station.id);
+  if(!line)throw new Error("指定日の潮位データが見つかりません");
+  const hourly=[];
+  for(let h=0;h<24;h++){const n=Number(line.slice(h*3,h*3+3).trim());if(!Number.isFinite(n))throw new Error("毎時潮位を読み取れません");hourly.push(n);}
+  const points=hourly.map((v,h)=>({v,t:new Date(y,m-1,d,h)}));drawTide(points);
+  const readExtremes=(offset)=>{const a=[];for(let i=0;i<4;i++){const pos=offset+i*7,ts=line.slice(pos,pos+4),vs=line.slice(pos+4,pos+7);if(!/^\d{4}$/.test(ts)||ts==="9999"||!/^\d{3}$/.test(vs)||vs==="999")continue;const hh=Number(ts.slice(0,2)),mm=Number(ts.slice(2,4));if(hh>23||mm>59)continue;a.push(`${hh}:${String(mm).padStart(2,"0")}（${Number(vs)}cm）`);}return a;};
+  const highs=readExtremes(80),lows=readExtremes(108);
+  setText("highTides",highs.length?highs.join(" / "):"該当なし");setText("lowTides",lows.length?lows.join(" / "):"該当なし");
+  setText("tidePhase","潮回り目安："+moonPhase(new Date(y,m-1,d,12)));
+  setText("tideStatus","気象庁の推算潮位（毎時値・cm）。満潮・干潮は公式
