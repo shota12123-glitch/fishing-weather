@@ -73,6 +73,7 @@ const spots={
  tahara:{name:"田原港",lat:34.704471,lon:137.24443}
 };
 const $=id=>document.getElementById(id);
+async function fetchWithTimeout(url,options={},ms=12000){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),ms);try{return await fetch(url,{...options,signal:controller.signal});}finally{clearTimeout(timer);}}
 let weather=null,marine=null;
 function dir(deg){if(deg==null)return"--";return ["北","北北東","北東","東北東","東","東南東","南東","南南東","南","南南西","南西","西南西","西","西北西","北西","北北西"][Math.round(deg/22.5)%16]+"の風"}
 function val(x,n=1){return x==null?"--":Number(x).toFixed(n)}
@@ -111,7 +112,7 @@ async function load(){
  const wurl=`https://api.open-meteo.com/v1/forecast?${base}&wind_speed_unit=ms&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,pressure_msl`;
  const murl=`https://marine-api.open-meteo.com/v1/marine?${base}&hourly=wave_height,wave_direction,wave_period,sea_level_height_msl`;
  try{
-  const [wr,mr]=await Promise.all([fetch(wurl),fetch(murl)]);
+  const [wr,mr]=await Promise.all([fetchWithTimeout(wurl,{},12000),fetchWithTimeout(murl,{},12000)]);
   if(!wr.ok)throw new Error("気象APIエラー："+wr.status);
   weather=await wr.json();marine=mr.ok?await mr.json():null;
   const h=weather.hourly, mh=marine?.hourly, now=new Date(),i=Math.max(0,h.time.findIndex(t=>new Date(t)>=now));
@@ -138,8 +139,8 @@ async function loadAmedas(){
  setText("amedasStation","取得中");setText("amedasWind","-- m/s");setText("amedasDir","風向 --");setText("amedasTime","観測時刻 --");
  try{
   const [lt,table]=await Promise.all([
-   fetch("https://www.jma.go.jp/bosai/amedas/data/latest_time.txt",{cache:"no-store"}),
-   fetch("https://www.jma.go.jp/bosai/amedas/const/amedastable.json",{cache:"no-store"})
+   fetchWithTimeout("https://www.jma.go.jp/bosai/amedas/data/latest_time.txt",{cache:"no-store"},12000),
+   fetchWithTimeout("https://www.jma.go.jp/bosai/amedas/const/amedastable.json",{cache:"no-store"},12000)
   ]);
   if(!lt.ok||!table.ok)throw new Error("観測所情報を取得できません（HTTP）");
   const stamp=(await lt.text()).trim();
@@ -157,7 +158,7 @@ async function loadAmedas(){
    lon:Number(v.lon[0])+Number(v.lon[1])/60
   })).filter(v=>Number.isFinite(v.lat)&&Number.isFinite(v.lon)).map(v=>({...v,distance:distanceKm(spot,v)})).sort((a,b)=>a.distance-b.distance).slice(0,8);
   if(!candidates.length)throw new Error("風を観測する近隣地点が見つかりません");
-  const mapRes=await fetch(`https://www.jma.go.jp/bosai/amedas/data/map/${stampDigits}.json`,{cache:"no-store"});
+  const mapRes=await fetchWithTimeout(`https://www.jma.go.jp/bosai/amedas/data/map/${stampDigits}.json`,{cache:"no-store"},12000);
   if(!mapRes.ok)throw new Error("最新の観測値を取得できません（HTTP "+mapRes.status+")");
   const data=await mapRes.json();let found=null;
   for(const c of candidates){
@@ -186,7 +187,7 @@ async function loadTide(){
  try{
   // 気象庁の公式テキストデータは固定長形式。毎時値は先頭72桁（3桁×24時）、日付と地点記号が続く。
   const url=`https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/txt/${y}/${station.id}.txt`;
-  const res=await fetch(url,{cache:"no-store"});if(!res.ok)throw new Error("潮位テキストを取得できません（HTTP "+res.status+")");
+  const res=await fetchWithTimeout(url,{cache:"no-store"},12000);if(!res.ok)throw new Error("潮位テキストを取得できません（HTTP "+res.status+")");
   const raw=await res.text();
   const target=`${String(y).slice(-2)}${String(m).padStart(2,"0")}${String(d).padStart(2,"0")}`;
   const line=raw.split(/\r?\n/).find(line=>line.length>=80&&line.slice(72,78)===target&&line.slice(78,80)===station.id);
@@ -198,4 +199,16 @@ async function loadTide(){
   const highs=readExtremes(80),lows=readExtremes(108);
   setText("highTides",highs.length?highs.join(" / "):"該当なし");setText("lowTides",lows.length?lows.join(" / "):"該当なし");
   setText("tidePhase","潮回り目安："+moonPhase(new Date(y,m-1,d,12)));
-  setText("tideStatus","気象庁の推算潮位（毎時値・cm）。満潮・干潮は公式
+  setText("tideStatus","気象庁の推算潮位（毎時値・cm）。満潮・干潮は公式予測時刻です。グラフの縦線は現在時刻（表示日が今日の場合）です。");
+ }catch(e){
+  setText("highTides","取得できません");setText("lowTides","取得できません");setText("tidePhase","潮回り：--");
+  setText("tideStatus","気象庁の潮位データを取得できませんでした（"+e.message+"）。公式潮位表から確認してください。");
+  const link=document.createElement("a");link.href=`https://www.data.jma.go.jp/kaiyou/db/tide/suisan/suisan.php?stn=${station.id}`;link.target="_blank";link.rel="noopener";link.style.color="var(--accent)";link.textContent=`気象庁 ${station.name} 潮位表を開く`;
+  const box=$("tideStatus");box.appendChild(document.createTextNode(" "));box.appendChild(link);
+ }
+}
+$("refresh").addEventListener("click",()=>{load();loadAmedas();});$("spot").addEventListener("change",()=>{load();loadAmedas();loadTide();});
+$("now").addEventListener("click",()=>{if(weather)drawChart();});$("tideRefresh").addEventListener("click",loadTide);$("tideDate").addEventListener("change",loadTide);
+setTideDateLimits();load();loadAmedas();loadTide();
+if("serviceWorker" in navigator && location.protocol.startsWith("http")){navigator.serviceWorker.register("./sw.js?v=2").catch(()=>{});}
+</script></body></html>
